@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QRコード印刷シート</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap">
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      --qr-size: 30mm;
+      --cols: 2;
+    }
+    @page {
+      size: A4 portrait;
+      margin: 8mm;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: #ffffff;
+      color: #000000;
+      font-family: "BIZ UDPGothic", "BIZ UDP Gothic", "Hiragino Kaku Gothic ProN", sans-serif;
+    }
+    /* 操作パネル（印刷時は非表示） */
+    .controls {
+      border: 1px solid #000;
+      padding: 12px;
+      margin-bottom: 14px;
+      background: #fff;
+      font-size: 14px;
+    }
+    .controls h1 {
+      font-size: 16px;
+      margin: 0 0 10px 0;
+    }
+    .ctrl-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .ctrl-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .ctrl-checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    select, button {
+      font-family: inherit;
+      font-size: 14px;
+      padding: 6px 10px;
+      border: 1px solid #000;
+      background: #fff;
+      color: #000;
+      cursor: pointer;
+    }
+    .btn-print {
+      background: #000;
+      color: #fff;
+      font-weight: bold;
+      padding: 8px 16px;
+    }
+    .back-link {
+      font-size: 13px;
+      color: #000;
+      margin-left: 10px;
+    }
+    .error-msg {
+      color: #000;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+
+    /* 印刷シート本体（完全モノクロ・グレー要素なし） */
+    .sheet {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), 1fr);
+      gap: 4mm;
+    }
+    .label-item {
+      display: flex;
+      align-items: center;
+      background: #fff;
+      color: #000;
+      padding: 2mm;
+      position: relative;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .label-item.guide-dashed {
+      border: 0.25mm dashed #000;
+    }
+    .label-item.guide-corner {
+      background:
+        linear-gradient(#000, #000) top left / 3mm 0.3mm no-repeat,
+        linear-gradient(#000, #000) top left / 0.3mm 3mm no-repeat,
+        linear-gradient(#000, #000) top right / 3mm 0.3mm no-repeat,
+        linear-gradient(#000, #000) top right / 0.3mm 3mm no-repeat,
+        linear-gradient(#000, #000) bottom left / 3mm 0.3mm no-repeat,
+        linear-gradient(#000, #000) bottom left / 0.3mm 3mm no-repeat,
+        linear-gradient(#000, #000) bottom right / 3mm 0.3mm no-repeat,
+        linear-gradient(#000, #000) bottom right / 0.3mm 3mm no-repeat;
+    }
+    .label-item.guide-none {
+      border: none;
+    }
+
+    /* QRの白い余白（クワイエットゾーン 4mm） */
+    .qr-box {
+      flex-shrink: 0;
+      padding: 4mm;
+      background: #fff;
+      line-height: 0;
+    }
+    .qr-box img {
+      display: block;
+      width: var(--qr-size);
+      height: var(--qr-size);
+      image-rendering: pixelated;
+    }
+
+    .text-box {
+      padding: 0 2mm 0 1mm;
+      min-width: 0;
+    }
+    .jp-label {
+      font-weight: 700;
+      font-size: var(--label-size, 20pt);
+      line-height: 1.2;
+      word-break: break-word;
+    }
+    .id-label {
+      margin-top: 1.5mm;
+      font-size: 9pt;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      letter-spacing: 0.04em;
+    }
+
+    @media print {
+      body { padding: 0; }
+      .no-print { display: none !important; }
+      .sheet { gap: 4mm; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="controls no-print">
+    <h1>QRコード印刷シート（A4・モノクロ）</h1>
+    <div id="errorMsg" class="error-msg"></div>
+
+    <div class="ctrl-checks" id="routeCheckboxes"></div>
+
+    <div class="ctrl-row">
+      <label>
+        QRサイズ：
+        <select id="qrSize" onchange="renderSheet()">
+          <option value="20">20mm（小・車メーター用）</option>
+          <option value="30" selected>30mm（標準）</option>
+          <option value="40">40mm（大）</option>
+        </select>
+      </label>
+
+      <label>
+        枚数：
+        <select id="copyCount" onchange="renderSheet()">
+          <option value="1" selected>各1枚</option>
+          <option value="2">各2枚</option>
+          <option value="3">各3枚</option>
+          <option value="4">各4枚</option>
+        </select>
+      </label>
+
+      <label>
+        切り取り線：
+        <select id="guideStyle" onchange="renderSheet()">
+          <option value="dashed" selected>黒破線</option>
+          <option value="corner">四隅トンボ</option>
+          <option value="none">なし</option>
+        </select>
+      </label>
+
+      <label>
+        <input type="checkbox" id="showId" checked onchange="renderSheet()">
+        ID文字を併記
+      </label>
+    </div>
+
+    <div>
+      <button type="button" class="btn-print" onclick="window.print()">印刷 / PDF保存</button>
+      <a class="back-link" href="./qrcamera.html">← カメラアプリへ戻る</a>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet"></div>
+
+  <script>
+    function loadRoutesScript() {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = './qrcamera-routes.js?t=' + Date.now();
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('qrcamera-routes.js の読み込みに失敗しました'));
+        document.head.appendChild(s);
+      });
+    }
+
+    function buildCheckboxes() {
+      const box = document.getElementById('routeCheckboxes');
+      box.innerHTML = '';
+      (window.APP_ROUTES || []).forEach(route => {
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.value = route.id;
+        cb.checked = true;
+        cb.onchange = renderSheet;
+        label.appendChild(cb);
+        label.appendChild(document.createTextNode(`${route.label}（${route.id}）`));
+        box.appendChild(label);
+      });
+    }
+
+    function createQrImage(qrText) {
+      const tmp = document.createElement('div');
+      new QRCode(tmp, {
+        text: qrText,
+        width: 320,
+        height: 320,
+        colorDark: '#000000',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+      const canvas = tmp.querySelector('canvas');
+      const img = document.createElement('img');
+      if (canvas) {
+        img.src = canvas.toDataURL('image/png');
+      } else {
+        const fallback = tmp.querySelector('img');
+        if (fallback) img.src = fallback.src;
+      }
+      img.alt = qrText;
+      return img;
+    }
+
+    function renderSheet() {
+      const errorEl = document.getElementById('errorMsg');
+      const sheet = document.getElementById('sheet');
+      sheet.innerHTML = '';
+
+      if (typeof QRCode === 'undefined') {
+        errorEl.textContent = 'QR生成ライブラリの読み込みに失敗しました（ネット接続を確認してください）。';
+        return;
+      }
+
+      const sizeMm = Number(document.getElementById('qrSize').value);
+      const copies = Number(document.getElementById('copyCount').value);
+      const guideStyle = document.getElementById('guideStyle').value;
+      const showId = document.getElementById('showId').checked;
+
+      // サイズに応じて段組み・文字サイズを調整
+      const cols = sizeMm <= 20 ? 3 : 2;
+      const labelPt = sizeMm <= 20 ? '13pt' : (sizeMm >= 40 ? '24pt' : '19pt');
+      sheet.style.setProperty('--qr-size', `${sizeMm}mm`);
+      sheet.style.setProperty('--cols', String(cols));
+      sheet.style.setProperty('--label-size', labelPt);
+
+      const selectedIds = Array.from(
+        document.querySelectorAll('#routeCheckboxes input:checked')
+      ).map(el => el.value);
+
+      const routes = (window.APP_ROUTES || []).filter(r => selectedIds.includes(r.id));
+
+      routes.forEach(route => {
+        const qrText = route.id;
+        for (let i = 0; i < copies; i++) {
+          const item = document.createElement('div');
+          item.className = `label-item guide-${guideStyle}`;
+
+          const qrBox = document.createElement('div');
+          qrBox.className = 'qr-box';
+          qrBox.appendChild(createQrImage(qrText));
+
+          const textBox = document.createElement('div');
+          textBox.className = 'text-box';
+
+          const jpLabel = document.createElement('div');
+          jpLabel.className = 'jp-label';
+          jpLabel.textContent = route.label;
+          textBox.appendChild(jpLabel);
+
+          if (showId) {
+            const idLabel = document.createElement('div');
+            idLabel.className = 'id-label';
+            idLabel.textContent = qrText;
+            textBox.appendChild(idLabel);
+          }
+
+          item.appendChild(qrBox);
+          item.appendChild(textBox);
+          sheet.appendChild(item);
+        }
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      try {
+        await loadRoutesScript();
+        buildCheckboxes();
+        renderSheet();
+      } catch (err) {
+        document.getElementById('errorMsg').textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>

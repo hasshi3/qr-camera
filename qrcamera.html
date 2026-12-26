@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>QRカメラ解析</title>
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --text: #1f2328;
+      --muted: #57606a;
+      --primary: #1a73e8;
+      --ok: #0f9d58;
+      --border: #d0d7de;
+    }
+    body {
+      font-family: "BIZ UDPGothic", "BIZ UDP Gothic", system-ui, sans-serif;
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+    button, .cam-btn {
+      display: block;
+      width: 100%;
+      padding: 13px 12px;
+      font-size: 16px;
+      font-weight: bold;
+      font-family: inherit;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .cam-btn { background: var(--primary); color: #fff; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+    .btn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+    .btn-copy { background: var(--ok); color: #fff; flex: 1; }
+    .btn-share { background: #5f6368; color: #fff; flex: 1; }
+    .btn-reanalyze { background: #222; color: #fff; margin-top: 8px; font-size: 14px; padding: 11px; }
+    .btn-sub { background: #e8eaed; color: var(--text); font-size: 14px; padding: 10px 8px; }
+    .btn-save { background: #222; color: #fff; margin-top: 8px; padding: 10px; font-size: 14px; }
+    .btn-clear {
+      width: auto;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: normal;
+      background: #eef1f4;
+      color: var(--text);
+      border-radius: 6px;
+    }
+    #fileInput { display: none; }
+    #preview {
+      width: 100%;
+      max-height: 240px;
+      object-fit: contain;
+      border-radius: 8px;
+      display: none;
+      margin-top: 12px;
+      background: #111;
+    }
+    #status {
+      margin-top: 10px;
+      font-size: 14px;
+      font-weight: bold;
+      color: var(--primary);
+      word-break: break-all;
+    }
+    #routeBadge {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 10px;
+      font-size: 12px;
+      font-weight: bold;
+      background: #e8f0fe;
+      color: #174ea6;
+      border-radius: 999px;
+    }
+    #fallbackBox {
+      display: none;
+      margin-top: 12px;
+      padding: 12px;
+      background: #fff8e1;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .note-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 13px;
+      font-weight: bold;
+    }
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .chip {
+      width: auto;
+      display: inline-block;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-weight: normal;
+      background: #f0f2f5;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+    input[type="password"], input[type="text"], textarea {
+      width: 100%;
+      padding: 9px 10px;
+      font-size: 14px;
+      font-family: inherit;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-sizing: border-box;
+    }
+    #noteInput { min-height: 54px; resize: vertical; }
+    #resultText {
+      height: 290px;
+      margin-top: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .field-label { display: block; font-size: 12px; color: var(--muted); margin-top: 10px; margin-bottom: 4px; }
+    .settings-link { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--primary); text-decoration: none; }
+    details summary { cursor: pointer; font-size: 14px; color: var(--muted); font-weight: bold; }
+    .switch-box { margin-top: 12px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- 設定（端末内 localStorage に保存） -->
+  <div class="card">
+    <details id="settingsDetails">
+      <summary>⚙️ Gemini APIキー・設定</summary>
+      <label class="field-label" for="apiKeyInput">Gemini APIキー（Google AI Studio）</label>
+      <input type="password" id="apiKeyInput" placeholder="AIzaSy...">
+      <label class="field-label" for="modelInput">使用モデル名</label>
+      <input type="text" id="modelInput" value="gemini-2.5-flash">
+      <button class="btn-save" type="button" onclick="saveSettings()">この端末に保存</button>
+      <a class="settings-link" href="./qrcamera-print.html">🖨 QRコード印刷シートを開く</a>
+    </details>
+  </div>
+
+  <!-- カメラ起動＆ステータス -->
+  <div class="card">
+    <label for="fileInput" class="cam-btn">📷 カメラを起動して撮影</label>
+    <input type="file" id="fileInput" accept="image/*" capture="environment">
+    <img id="preview" alt="撮影プレビュー">
+    <div id="status">待機中</div>
+    <div id="routeBadge" class="hidden"></div>
+
+    <!-- QR未検出・未登録時の手動選択 -->
+    <div id="fallbackBox">
+      <div id="fallbackMsg">QRコードが検出できませんでした。用途を選択してください：</div>
+      <div id="manualButtons" class="btn-grid"></div>
+    </div>
+  </div>
+
+  <!-- ひとこと補足・訂正欄（撮影前にも撮影後にも利用可能） -->
+  <div class="card">
+    <div class="note-header">
+      <label for="noteInput">📝 ひとこと補足・訂正メモ（任意）</label>
+      <button type="button" class="btn-clear" onclick="clearNote()">クリア</button>
+    </div>
+    <div id="quickNotes" class="chip-wrap hidden"></div>
+    <textarea id="noteInput" placeholder="例：七福の白だし大さじ1 / 味噌汁にオクラあり / 寿司の食塩は1.4g / 給油直後"></textarea>
+    <button id="reanalyzeBtn" type="button" class="btn-reanalyze hidden" onclick="reanalyzeCurrent()">
+      🔄 この補足メモを反映して再解析
+    </button>
+  </div>
+
+  <!-- 解析結果 -->
+  <div id="resultCard" class="card hidden">
+    <div id="resultTitle" style="font-weight:bold;">解析結果（Chitコピペ用）</div>
+    <textarea id="resultText"></textarea>
+    <div class="btn-row">
+      <button type="button" class="btn-copy" onclick="copyResult()">📋 コピー</button>
+      <button type="button" class="btn-share" id="shareBtn" onclick="shareResult()">📤 共有</button>
+    </div>
+    <details class="switch-box">
+      <summary>別の用途で解析し直す</summary>
+      <div id="switchButtons" class="btn-grid"></div>
+    </details>
+  </div>
+
+  <script>
+    const DEFAULT_MODEL = 'gemini-2.5-flash';
+    const STORAGE_KEY = 'qr_cam_gemini_api_key';
+    const MODEL_KEY = 'qr_cam_gemini_model';
+
+    let currentBase64 = null;
+    let currentRoute = null;
+    let currentPreviewUrl = null;
+    let isBusy = false;
+
+    function loadRoutesScript() {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = './qrcamera-routes.js?t=' + Date.now();
+        s.onload = () => {
+          buildRouteButtons('manualButtons');
+          buildRouteButtons('switchButtons');
+          resolve();
+        };
+        s.onerror = () => reject(new Error('qrcamera-routes.js の読み込みに失敗しました'));
+        document.head.appendChild(s);
+      });
+    }
+
+    function buildRouteButtons(containerId) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = '';
+      (window.APP_ROUTES || []).forEach(route => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-sub';
+        btn.textContent = `${route.icon || ''} ${route.label}`.trim();
+        btn.onclick = () => analyzeByRoute(route);
+        container.appendChild(btn);
+      });
+    }
+
+    function renderQuickNotes(route) {
+      const wrap = document.getElementById('quickNotes');
+      wrap.innerHTML = '';
+      const notes = (route && Array.isArray(route.quickNotes)) ? route.quickNotes : [];
+      if (notes.length === 0) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      notes.forEach(text => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.textContent = `+ ${text}`;
+        chip.onclick = () => appendQuickNote(text);
+        wrap.appendChild(chip);
+      });
+      wrap.classList.remove('hidden');
+    }
+
+    function appendQuickNote(text) {
+      const input = document.getElementById('noteInput');
+      const cur = input.value.trim();
+      if (!cur) {
+        input.value = text;
+      } else if (!cur.includes(text)) {
+        input.value = `${cur}、${text}`;
+      }
+    }
+
+    function clearNote() {
+      document.getElementById('noteInput').value = '';
+    }
+
+    function findRouteByQr(qrValue) {
+      const target = qrValue.trim();
+      return (window.APP_ROUTES || []).find(r =>
+        r.id === target || (Array.isArray(r.codes) && r.codes.includes(target))
+      );
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      const savedKey = localStorage.getItem(STORAGE_KEY);
+      const savedModel = localStorage.getItem(MODEL_KEY) || DEFAULT_MODEL;
+      document.getElementById('modelInput').value = savedModel;
+
+      if (savedKey) {
+        document.getElementById('apiKeyInput').value = savedKey;
+      } else {
+        document.getElementById('settingsDetails').open = true;
+      }
+      if (!navigator.share) {
+        document.getElementById('shareBtn').classList.add('hidden');
+      }
+
+      try {
+        await loadRoutesScript();
+      } catch (err) {
+        setStatus('エラー: ' + err.message);
+      }
+    });
+
+    function saveSettings() {
+      const key = document.getElementById('apiKeyInput').value.trim();
+      const model = document.getElementById('modelInput').value.trim() || DEFAULT_MODEL;
+      if (!key) {
+        alert('APIキーを入力してください。');
+        return;
+      }
+      localStorage.setItem(STORAGE_KEY, key);
+      localStorage.setItem(MODEL_KEY, model);
+      document.getElementById('settingsDetails').open = false;
+      setStatus('設定を保存しました。撮影できます。');
+    }
+
+    function setStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const previewEl = document.getElementById('preview');
+      const fallbackEl = document.getElementById('fallbackBox');
+      const fallbackMsg = document.getElementById('fallbackMsg');
+      const resultCard = document.getElementById('resultCard');
+      const routeBadge = document.getElementById('routeBadge');
+      const reanalyzeBtn = document.getElementById('reanalyzeBtn');
+
+      fallbackEl.style.display = 'none';
+      resultCard.classList.add('hidden');
+      routeBadge.classList.add('hidden');
+      reanalyzeBtn.classList.add('hidden');
+      currentRoute = null;
+      renderQuickNotes(null);
+
+      if (currentPreviewUrl) {
+        URL.revokeObjectURL(currentPreviewUrl);
+      }
+      currentPreviewUrl = URL.createObjectURL(file);
+      previewEl.src = currentPreviewUrl;
+      previewEl.style.display = 'block';
+      setStatus('QRコードを読み取り中...');
+
+      try {
+        const qrValue = await detectQrCode(file);
+        const dataUrl = await resizeImage(file, 1600, 0.85);
+        currentBase64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
+
+        if (qrValue) {
+          const matchedRoute = findRouteByQr(qrValue);
+          if (matchedRoute) {
+            await analyzeByRoute(matchedRoute);
+          } else {
+            setStatus(`未登録のQR「${qrValue}」を検出`);
+            fallbackMsg.textContent = `未登録のQR「${qrValue}」です。下のボタンから用途を選んでください：`;
+            fallbackEl.style.display = 'block';
+          }
+        } else {
+          setStatus('QR未検出（撮り直すか下から選択）');
+          fallbackMsg.textContent = 'QRコードが検出できませんでした。用途を選択してください：';
+          fallbackEl.style.display = 'block';
+        }
+      } catch (err) {
+        setStatus('エラー: ' + err.message);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    async function detectQrCode(file) {
+      if (!('BarcodeDetector' in window)) return null;
+      try {
+        const detector = new BarcodeDetector({ formats: ['qr_code'] });
+        const bitmap = await createImageBitmap(file);
+        try {
+          const barcodes = await detector.detect(bitmap);
+          return barcodes.length > 0 ? (barcodes[0].rawValue || '').trim() : null;
+        } finally {
+          bitmap.close();
+        }
+      } catch (err) {
+        console.warn('QR detection skipped:', err);
+        return null;
+      }
+    }
+
+    function resizeImage(file, maxSize, quality) {
+      return new Promise((resolve, reject) => {
+        const tempUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            let { width, height } = img;
+            if (width > maxSize || height > maxSize) {
+              if (width > height) {
+                height = Math.round(height * (maxSize / width));
+                width = maxSize;
+              } else {
+                width = Math.round(width * (maxSize / height));
+                height = maxSize;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          } finally {
+            URL.revokeObjectURL(tempUrl);
+          }
+        };
+        img.onerror = (err) => {
+          URL.revokeObjectURL(tempUrl);
+          reject(err);
+        };
+        img.src = tempUrl;
+      });
+    }
+
+    function stripCodeFence(text) {
+      return text
+        .replace(/^```(?:markdown|md)?\s*\n?/i, '')
+        .replace(/\n?```\s*$/, '')
+        .trim();
+    }
+
+    function reanalyzeCurrent() {
+      if (currentRoute && currentBase64) {
+        analyzeByRoute(currentRoute);
+      }
+    }
+
+    async function analyzeByRoute(route) {
+      if (!currentBase64 || isBusy) return;
+      isBusy = true;
+      currentRoute = route;
+      renderQuickNotes(route);
+
+      const routeBadge = document.getElementById('routeBadge');
+      const reanalyzeBtn = document.getElementById('reanalyzeBtn');
+      const extraNote = document.getElementById('noteInput').value.trim();
+
+      routeBadge.textContent = `${route.icon || ''} ${route.label}（${route.id}）`.trim();
+      routeBadge.classList.remove('hidden');
+      reanalyzeBtn.classList.remove('hidden');
+      reanalyzeBtn.disabled = true;
+      document.getElementById('fallbackBox').style.display = 'none';
+      setStatus(`${route.icon || ''} ${route.label}としてAI解析中...`);
+
+      try {
+        const apiKey = localStorage.getItem(STORAGE_KEY);
+        const model = localStorage.getItem(MODEL_KEY) || DEFAULT_MODEL;
+        if (!apiKey) {
+          document.getElementById('settingsDetails').open = true;
+          throw new Error('先に「Gemini APIキー・設定」からキーを保存してください。');
+        }
+
+        const promptText = extraNote
+          ? `${route.prompt}\n\n【ユーザーからの補足・訂正情報（最優先で反映すること）】\n${extraNote}`
+          : route.prompt;
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: promptText },
+                { inline_data: { mime_type: 'image/jpeg', data: currentBase64 } }
+              ]
+            }],
+            generationConfig: { temperature: 0.1 }
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error ? data.error.message : `HTTP ${res.status}`);
+        }
+
+        const candidate = data.candidates && data.candidates[0];
+        const rawText = candidate && candidate.content && Array.isArray(candidate.content.parts)
+          ? candidate.content.parts.map(p => p.text || '').join('').trim()
+          : '';
+        if (!rawText) {
+          const reason = candidate && candidate.finishReason ? ` (${candidate.finishReason})` : '';
+          throw new Error('解析結果を取得できませんでした' + reason);
+        }
+
+        const markdown = stripCodeFence(rawText);
+        document.getElementById('resultTitle').textContent = `解析結果：${route.label}（Chitコピペ用）`;
+        document.getElementById('resultText').value = markdown;
+        document.getElementById('resultCard').classList.remove('hidden');
+        setStatus(extraNote ? `解析完了（${route.label}・補足反映）` : `解析完了（${route.label}）`);
+      } catch (err) {
+        setStatus('エラー: ' + err.message);
+      } finally {
+        isBusy = false;
+        reanalyzeBtn.disabled = false;
+      }
+    }
+
+    async function copyResult() {
+      const textarea = document.getElementById('resultText');
+      const text = textarea.value;
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus('クリップボードにコピーしました');
+      } catch (e) {
+        textarea.select();
+        document.execCommand('copy');
+        setStatus('クリップボードにコピーしました');
+      }
+    }
+
+    async function shareResult() {
+      const text = document.getElementById('resultText').value;
+      try {
+        await navigator.share({ text });
+      } catch (e) {}
+    }
+  </script>
+</body>
+</html>
